@@ -512,6 +512,29 @@ async function runTests() {
     `Status booking: "${servedBooking.status}", waktu orang tua masuk dilayani: "${servedTimeHHMM}".`
   );
 
+  // =====================================================================
+  // TEST 17: Generator slot dengan jadwal istirahat kustom (11:30 - 13:00)
+  // =====================================================================
+  console.log('\n--- SKENARIO 17 ---');
+  const customBreakSlots = generateTimeSlots({
+    startTime: '08:00',
+    breakStart: '11:30',
+    breakEnd: '13:00',
+    durationMinutes: 15,
+    studentCount: 20,
+  });
+  const collidesWithCustomBreak = customBreakSlots.some(
+    (s) => s.endTime > '11:30' && s.startTime < '13:00'
+  );
+  const firstAfternoonSlot = customBreakSlots.find((s) => s.startTime >= '13:00');
+  assert(
+    customBreakSlots.length === 20 &&
+      !collidesWithCustomBreak &&
+      firstAfternoonSlot?.startTime === '13:00',
+    'TEST 17: Generator slot dengan jadwal istirahat kustom (11:30–13:00) -> Tidak ada slot bertabrakan & sesi siang mulai 13:00',
+    `Total slot: ${customBreakSlots.length}, sesi siang pertama: ${firstAfternoonSlot?.startTime || '-'}–${firstAfternoonSlot?.endTime || '-'}.`
+  );
+
   console.log('\n================================================================');
   console.log(`📊 HASIL PENGUJIAN: ${passedCount} LULUS, ${failedCount} GAGAL`);
   console.log('================================================================\n');

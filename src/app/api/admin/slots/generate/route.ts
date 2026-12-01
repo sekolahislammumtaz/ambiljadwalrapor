@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import prisma from '@/lib/prisma';
 import { getUserFromRequest } from '@/lib/auth';
-import { generateTimeSlots } from '@/lib/slot-generator';
+import { generateTimeSlots, parseTimeToMinutes } from '@/lib/slot-generator';
 
 export async function POST(req: NextRequest) {
   const user = getUserFromRequest(req);
@@ -17,6 +17,8 @@ export async function POST(req: NextRequest) {
       classId,
       durationMinutes = 15,
       studentCount,
+      breakStart,
+      breakEnd,
       save = false,
       overwrite = false,
     } = body;
@@ -56,10 +58,26 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
+    const effectiveBreakStart = breakStart || event.breakStart || '11:45';
+    const effectiveBreakEnd = breakEnd || event.breakEnd || '13:00';
+    const timeRegex = /^\d{2}:\d{2}$/;
+    if (
+      typeof effectiveBreakStart !== 'string' ||
+      typeof effectiveBreakEnd !== 'string' ||
+      !timeRegex.test(effectiveBreakStart) ||
+      !timeRegex.test(effectiveBreakEnd) ||
+      parseTimeToMinutes(effectiveBreakStart) >= parseTimeToMinutes(effectiveBreakEnd)
+    ) {
+      return NextResponse.json({
+        success: false,
+        message: 'Waktu mulai istirahat harus lebih awal dari waktu selesai istirahat.',
+      }, { status: 400 });
+    }
+
     const generated = generateTimeSlots({
       startTime: event.startTime || '08:00',
-      breakStart: event.breakStart || '11:45',
-      breakEnd: event.breakEnd || '13:00',
+      breakStart: effectiveBreakStart,
+      breakEnd: effectiveBreakEnd,
       durationMinutes: Number(durationMinutes),
       studentCount: count,
     });
@@ -71,6 +89,8 @@ export async function POST(req: NextRequest) {
         preview: true,
         totalSlots: generated.length,
         slots: generated,
+        breakStart: effectiveBreakStart,
+        breakEnd: effectiveBreakEnd,
         studentCountInClass: targetClass._count.students,
         discrepancyWarning: count !== targetClass._count.students
           ? `Perhatian: Jumlah slot (${count}) berbeda dengan jumlah siswa yang terdaftar (${targetClass._count.students}).`
@@ -91,6 +111,14 @@ export async function POST(req: NextRequest) {
         hasBookings: true,
       }, { status: 409 });
     }
+
+    await prisma.event.update({
+      where: { id: eventId },
+      data: {
+        breakStart: effectiveBreakStart,
+        breakEnd: effectiveBreakEnd,
+      },
+    });
 
     // Hapus slot yang belum dibooking (status AVAILABLE)
     await prisma.timeSlot.deleteMany({

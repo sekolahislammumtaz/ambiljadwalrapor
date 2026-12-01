@@ -33,7 +33,7 @@ export function generateTimeSlots(options: {
     studentCount,
   } = options;
 
-  if (studentCount <= 0) return [];
+  if (studentCount <= 0 || durationMinutes <= 0) return [];
 
   const breakStartMin = parseTimeToMinutes(breakStart);
   const breakEndMin = parseTimeToMinutes(breakEnd);
@@ -47,7 +47,7 @@ export function generateTimeSlots(options: {
 
     // Cek apakah slot ini bertabrakan dengan rentang istirahat:
     // Tabrakan terjadi jika slot berakhir setelah jam mulai istirahat DAN slot dimulai sebelum jam selesai istirahat.
-    if (slotEndMin > breakStartMin && slotStartMin < breakEndMin) {
+    if (breakStartMin < breakEndMin && slotEndMin > breakStartMin && slotStartMin < breakEndMin) {
       // Langsung lompat ke jam selesai istirahat
       currentMin = breakEndMin;
       continue;

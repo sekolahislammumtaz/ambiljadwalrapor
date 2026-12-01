@@ -94,6 +94,8 @@ export default function AdminDashboardPage() {
   const [genClassId, setGenClassId] = useState('');
   const [genDuration, setGenDuration] = useState(15);
   const [genStudentCount, setGenStudentCount] = useState<number | ''>('');
+  const [genBreakStart, setGenBreakStart] = useState('11:45');
+  const [genBreakEnd, setGenBreakEnd] = useState('13:00');
   const [genPreview, setGenPreview] = useState<any>(null);
   const [genLoading, setGenLoading] = useState(false);
 
@@ -167,6 +169,8 @@ export default function AdminDashboardPage() {
       if (jsonStats.success) {
         setStats(jsonStats.stats);
         setActiveEvent(jsonStats.activeEvent);
+        if (jsonStats.activeEvent?.breakStart) setGenBreakStart(jsonStats.activeEvent.breakStart);
+        if (jsonStats.activeEvent?.breakEnd) setGenBreakEnd(jsonStats.activeEvent.breakEnd);
       }
 
       // Load Events
@@ -359,6 +363,8 @@ export default function AdminDashboardPage() {
           classId: genClassId,
           durationMinutes: Number(genDuration),
           studentCount: genStudentCount ? Number(genStudentCount) : undefined,
+          breakStart: genBreakStart,
+          breakEnd: genBreakEnd,
           save: false,
         }),
       });
@@ -388,6 +394,8 @@ export default function AdminDashboardPage() {
           classId: genClassId,
           durationMinutes: Number(genDuration),
           studentCount: genStudentCount ? Number(genStudentCount) : undefined,
+          breakStart: genBreakStart,
+          breakEnd: genBreakEnd,
           save: true,
           overwrite,
         }),
@@ -827,7 +835,7 @@ export default function AdminDashboardPage() {
                     )}
                   </h3>
                   <p className="text-xs text-slate-300 mt-1">
-                    Tanggal: {activeEvent?.date || '-'} • Jam Mulai: {activeEvent?.startTime || '08:00'} WIB • Istirahat: 11:45–13:00 WIB
+                    Tanggal: {activeEvent?.date || '-'} • Jam Mulai: {activeEvent?.startTime || '08:00'} WIB • Istirahat: {activeEvent?.breakStart || '11:45'}–{activeEvent?.breakEnd || '13:00'} WIB
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1592,11 +1600,11 @@ export default function AdminDashboardPage() {
                 <div className="border-b border-slate-100 pb-3">
                   <h3 className="text-base font-bold text-navy-950">Generator Otomatis Slot Pengambilan Rapor</h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Aturan otomatis: Mulai pukul 08.00 WIB. Waktu istirahat 11.45–13.00 WIB dilewati secara otomatis tanpa bertabrakan.
+                    Aturan otomatis: Mulai pukul 08.00 WIB. Waktu istirahat {genBreakStart}–{genBreakEnd} WIB dilewati secara otomatis tanpa bertabrakan.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-navy-950 mb-1">Pilih Kelas</label>
                     <select
@@ -1647,6 +1655,32 @@ export default function AdminDashboardPage() {
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
                     />
                   </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-navy-950 mb-1">Mulai Istirahat</label>
+                    <input
+                      type="time"
+                      value={genBreakStart}
+                      onChange={(e) => {
+                        setGenBreakStart(e.target.value);
+                        setGenPreview(null);
+                      }}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-navy-950 mb-1">Selesai Istirahat</label>
+                    <input
+                      type="time"
+                      value={genBreakEnd}
+                      onChange={(e) => {
+                        setGenBreakEnd(e.target.value);
+                        setGenPreview(null);
+                      }}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center gap-3 pt-2">
@@ -1671,7 +1705,7 @@ export default function AdminDashboardPage() {
                         Hasil Generator: {genPreview.totalSlots} Slot Jadwal
                       </h4>
                       <p className="text-xs text-slate-500">
-                        Durasi: {genDuration} menit • Melompati istirahat 11.45–13.00
+                        Durasi: {genDuration} menit • Melompati istirahat {genPreview.breakStart || genBreakStart}–{genPreview.breakEnd || genBreakEnd}
                       </p>
                     </div>
 
@@ -1694,7 +1728,7 @@ export default function AdminDashboardPage() {
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2 pt-2">
                     {genPreview.slots.map((s: any, idx: number) => {
-                      const isAfterBreak = s.startTime >= '13:00' && (idx === 0 || genPreview.slots[idx - 1]?.startTime < '11:45');
+                      const isAfterBreak = s.startTime >= (genPreview.breakEnd || genBreakEnd) && (idx === 0 || genPreview.slots[idx - 1]?.startTime < (genPreview.breakStart || genBreakStart));
                       return (
                         <div
                           key={idx}
