@@ -32,32 +32,48 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    // Ambil siswa yang sudah ada di kelas tersebut
+    // Deduplikasi nama input (mempertahankan urutan, duplikat dihitung dilewati)
+    const seenNames = new Set<string>();
+    const uniqueNames: string[] = [];
+    let skippedCount = 0;
+
+    for (const name of lines) {
+      const key = name.toLowerCase();
+      if (seenNames.has(key)) {
+        skippedCount++;
+        continue;
+      }
+      seenNames.add(key);
+      uniqueNames.push(name);
+    }
+
+    // Ambil siswa yang sudah ada di kelas tersebut dalam satu query
     const existing = await prisma.student.findMany({
-      where: { classId },
+      where: { classId, name: { in: uniqueNames } },
       select: { name: true },
     });
     const existingNames = new Set(existing.map((s) => s.name.toLowerCase()));
 
-    let addedCount = 0;
-    let skippedCount = 0;
-
-    for (const name of lines) {
+    const toCreate: string[] = [];
+    for (const name of uniqueNames) {
       if (existingNames.has(name.toLowerCase())) {
         skippedCount++;
-        continue;
+      } else {
+        toCreate.push(name);
       }
+    }
 
-      await prisma.student.create({
-        data: {
+    if (toCreate.length > 0) {
+      await prisma.student.createMany({
+        data: toCreate.map((name) => ({
           name,
           classId,
           active: true,
-        },
+        })),
       });
-      existingNames.add(name.toLowerCase());
-      addedCount++;
     }
+
+    const addedCount = toCreate.length;
 
     return NextResponse.json({
       success: true,

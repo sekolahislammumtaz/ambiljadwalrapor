@@ -386,11 +386,11 @@ async function runTests() {
   );
 
   // =====================================================================
-  // TEST 13: Admin me-Hold siswa -> Siswa TIDAK tampil di web utama & booking dicegah
+  // TEST 13: Admin menandai siswa -> Siswa TETAP tampil di web utama & status studentMarked = true
   // =====================================================================
   console.log('\n--- SKENARIO 13 ---');
-  // Pilih siswa untuk ditahan (Hold)
-  const studentToHold = await prisma.student.upsert({
+  // Pilih siswa untuk ditandai (Tandai)
+  const studentToMark = await prisma.student.upsert({
     where: {
       name_classId: {
         name: 'Zulfa Khairunnisa',
@@ -407,49 +407,49 @@ async function runTests() {
     },
   });
 
-  // Admin melakukan Hold (active = false)
-  await prisma.student.update({
-    where: { id: studentToHold.id },
+  // Admin menandai siswa (active = false)
+  const markedStudent = await prisma.student.update({
+    where: { id: studentToMark.id },
     data: { active: false },
   });
 
-  // Cek apakah siswa muncul di query public data
-  const publicStudentsAfterHold = await prisma.student.findMany({
+  // Cek apakah siswa tetap muncul di query public data (tanpa filter active: true)
+  const publicStudentsAfterMark = await prisma.student.findMany({
     where: {
       classId: classVIIA.id,
-      active: true,
     },
   });
-  const isPresentInPublicWhenHeld = publicStudentsAfterHold.some((s) => s.id === studentToHold.id);
+  const isPresentInPublicWhenMarked = publicStudentsAfterMark.some((s) => s.id === studentToMark.id);
+  const studentMarkedWhenFlagged = markedStudent.active === false;
 
   assert(
-    isPresentInPublicWhenHeld === false,
-    'TEST 13: Admin me-Hold siswa -> Siswa TIDAK tampil di daftar pemilihan jadwal web utama',
-    `Siswa "${studentToHold.name}" berhasil di-Hold dan disembunyikan dari daftar publik.`
+    isPresentInPublicWhenMarked === true && studentMarkedWhenFlagged === true,
+    'TEST 13: Admin menandai siswa -> Siswa TETAP tampil di daftar web utama dan studentMarked === true',
+    `Siswa "${studentToMark.name}" berhasil ditandai (active=${markedStudent.active}, studentMarked=${studentMarkedWhenFlagged}) dan tetap tampil di daftar publik.`
   );
 
   // =====================================================================
-  // TEST 14: Admin me-Unhold siswa -> Siswa KEMBALI tampil di web utama
+  // TEST 14: Admin menghapus tanda siswa -> status studentMarked kembali false (active = true)
   // =====================================================================
   console.log('\n--- SKENARIO 14 ---');
-  // Admin melakukan Unhold (active = true)
-  await prisma.student.update({
-    where: { id: studentToHold.id },
+  // Admin menghapus tanda (active = true)
+  const unmarkedStudent = await prisma.student.update({
+    where: { id: studentToMark.id },
     data: { active: true },
   });
 
-  const publicStudentsAfterUnhold = await prisma.student.findMany({
+  const publicStudentsAfterUnmark = await prisma.student.findMany({
     where: {
       classId: classVIIA.id,
-      active: true,
     },
   });
-  const isPresentInPublicWhenUnheld = publicStudentsAfterUnhold.some((s) => s.id === studentToHold.id);
+  const isPresentInPublicWhenUnmarked = publicStudentsAfterUnmark.some((s) => s.id === studentToMark.id);
+  const studentMarkedWhenCleared = unmarkedStudent.active === false;
 
   assert(
-    isPresentInPublicWhenUnheld === true,
-    'TEST 14: Admin me-Unhold siswa -> Siswa KEMBALI tampil di web utama',
-    `Siswa "${studentToHold.name}" berhasil di-Unhold dan kembali aktif di daftar pemilihan jadwal.`
+    isPresentInPublicWhenUnmarked === true && studentMarkedWhenCleared === false,
+    'TEST 14: Admin menghapus tanda siswa -> Siswa tetap tampil dan studentMarked === false',
+    `Tanda pada siswa "${studentToMark.name}" berhasil dihapus (active=${unmarkedStudent.active}, studentMarked=${studentMarkedWhenCleared}).`
   );
 
   // =====================================================================

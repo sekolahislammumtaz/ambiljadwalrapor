@@ -38,12 +38,32 @@ interface BookingRecord {
   arrivedAt: string | null;
   servedAt: string | null;
   completedAt: string | null;
+  studentMarked?: boolean;
 }
 
 interface GroupedClass {
   classId: string;
   className: string;
   bookings: BookingRecord[];
+}
+
+function LiveClock({ fallback = '' }: { fallback?: string }) {
+  const [timeStr, setTimeStr] = useState<string>('');
+
+  useEffect(() => {
+    const updateTime = () => {
+      const now = new Date();
+      const h = String(now.getHours()).padStart(2, '0');
+      const m = String(now.getMinutes()).padStart(2, '0');
+      const s = String(now.getSeconds()).padStart(2, '0');
+      setTimeStr(`${h}:${m}:${s}`);
+    };
+    updateTime();
+    const timer = setInterval(updateTime, 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  return <>{timeStr || fallback} WIB</>;
 }
 
 export default function PengawasDashboardPage() {
@@ -82,9 +102,15 @@ export default function PengawasDashboardPage() {
     timeSlot: string;
     slotId: string;
   } | null>(null);
+  const [adminNoticeModal, setAdminNoticeModal] = useState<{
+    studentName: string;
+    className: string;
+    timeSlot: string;
+  } | null>(null);
 
-  // Live Clock
-  const [currentTimeStr, setCurrentTimeStr] = useState<string>('');
+  // Live Clock (minute granularity to avoid 1s full-tree re-renders)
+  const [currentMinuteStr, setCurrentMinuteStr] = useState<string>('');
+  const monitorAbortRef = useRef<AbortController | null>(null);
 
   // 1. Initial check auth
   useEffect(() => {
@@ -105,17 +131,17 @@ export default function PengawasDashboardPage() {
     checkAuth();
   }, [router]);
 
-  // 2. Real-time Clock (updates every second)
+  // 2. Minute-granularity clock for alarm & ongoing slot state
   useEffect(() => {
-    const updateTime = () => {
+    const updateMinute = () => {
       const now = new Date();
       const h = String(now.getHours()).padStart(2, '0');
       const m = String(now.getMinutes()).padStart(2, '0');
-      const s = String(now.getSeconds()).padStart(2, '0');
-      setCurrentTimeStr(`${h}:${m}:${s}`);
+      const next = `${h}:${m}`;
+      setCurrentMinuteStr((prev) => (prev === next ? prev : next));
     };
-    updateTime();
-    const timer = setInterval(updateTime, 1000);
+    updateMinute();
+    const timer = setInterval(updateMinute, 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -146,23 +172,33 @@ export default function PengawasDashboardPage() {
   // 4. Fetch live schedule data for chosen classes
   const fetchMonitorData = async (classIds: string[]) => {
     if (!classIds || classIds.length === 0) {
+      monitorAbortRef.current?.abort();
       setGroupedData([]);
       setLoading(false);
       return;
     }
 
+    monitorAbortRef.current?.abort();
+    const controller = new AbortController();
+    monitorAbortRef.current = controller;
+
     try {
-      const res = await fetch(`/api/pengawas/monitor?classIds=${classIds.join(',')}`);
+      const res = await fetch(`/api/pengawas/monitor?classIds=${classIds.join(',')}`, {
+        signal: controller.signal,
+      });
       const json = await res.json();
       if (json.success && json.data) {
         setActiveEvent(json.data.activeEvent);
         setGroupedData(json.data.classes || []);
         if (json.data.stats) setStats(json.data.stats);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       console.error('Error fetching monitor data', err);
     } finally {
-      setLoading(false);
+      if (monitorAbortRef.current === controller) {
+        setLoading(false);
+      }
     }
   };
 
@@ -170,25 +206,36 @@ export default function PengawasDashboardPage() {
   useEffect(() => {
     if (selectedClassIds.length === 0) return;
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       fetchMonitorData(selectedClassIds);
     }, 4000);
-    return () => clearInterval(interval);
+
+    const handleVisibilityChange = () => {
+      if (!document.hidden) {
+        fetchMonitorData(selectedClassIds);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [selectedClassIds]);
 
   // 6. ALARM TRIGGER ENGINE (Sections 30 & 31)
-  // Check conditions every second:
+  // Check conditions every minute:
   // IF parentArrived == true AND currentTime >= slot.startTime AND slot has not yet triggered alarm -> RING!
   useEffect(() => {
-    if (!currentTimeStr) return;
-    const currentHHMM = currentTimeStr.slice(0, 5); // "HH:MM"
+    if (!currentMinuteStr) return;
 
     for (const grp of groupedData) {
       for (const booking of grp.bookings) {
         // Aturan: Hanya bunyikan jika Orang Tua Datang SUDAH DICENTANG
         if (booking.parentArrived && booking.status !== 'SELESAI') {
           // Bandingkan jam: apakah waktu sekarang sudah masuk jam mulai slot
-          // (Misal: currentHHMM >= booking.startTime && currentHHMM <= booking.endTime)
-          if (currentHHMM >= booking.startTime && currentHHMM <= booking.endTime) {
+          // (Misal: currentMinuteStr >= booking.startTime && currentMinuteStr <= booking.endTime)
+          if (currentMinuteStr >= booking.startTime && currentMinuteStr <= booking.endTime) {
             // Cek apakah sudah pernah dibunyikan
             if (!bellManager.hasSlotTriggered(booking.slotId)) {
               console.log(`[ALARM] Triggering alarm for ${booking.studentName} at ${booking.startTime}`);
@@ -206,7 +253,7 @@ export default function PengawasDashboardPage() {
         }
       }
     }
-  }, [currentTimeStr, groupedData]);
+  }, [currentMinuteStr, groupedData]);
 
   // Audio unlock handler
   const handleUnlockAudio = () => {
@@ -225,6 +272,14 @@ export default function PengawasDashboardPage() {
   // Toggle parent arrival checkbox
   const handleToggleArrival = async (booking: BookingRecord) => {
     const newArrival = !booking.parentArrived;
+
+    if (newArrival === true && booking.studentMarked) {
+      setAdminNoticeModal({
+        studentName: booking.studentName,
+        className: booking.className,
+        timeSlot: booking.timeSlot,
+      });
+    }
 
     // Optimistic update
     setGroupedData((prev) =>
@@ -261,6 +316,17 @@ export default function PengawasDashboardPage() {
   // Update status (e.g. mark as SELESAI or SEDANG_DILAYANI)
   const handleUpdateStatus = async (bookingId: string, status: string) => {
     const nowIso = new Date().toISOString();
+
+    if (status === 'SEDANG_DILAYANI') {
+      const targetBooking = groupedData.flatMap((g) => g.bookings).find((b) => b.id === bookingId);
+      if (targetBooking && !targetBooking.parentArrived && targetBooking.studentMarked) {
+        setAdminNoticeModal({
+          studentName: targetBooking.studentName,
+          className: targetBooking.className,
+          timeSlot: targetBooking.timeSlot,
+        });
+      }
+    }
 
     // Optimistic update
     setGroupedData((prev) =>
@@ -332,9 +398,8 @@ export default function PengawasDashboardPage() {
 
   // Helper to determine if slot is currently active/ongoing
   const isOngoing = (startTime: string, endTime: string) => {
-    if (!currentTimeStr) return false;
-    const currentHHMM = currentTimeStr.slice(0, 5);
-    return currentHHMM >= startTime && currentHHMM < endTime;
+    if (!currentMinuteStr) return false;
+    return currentMinuteStr >= startTime && currentMinuteStr < endTime;
   };
 
   // Helper to format ISO date string to HH:MM (Asia/Jakarta timezone)
@@ -373,6 +438,7 @@ export default function PengawasDashboardPage() {
                   width={40}
                   height={40}
                   className="w-full h-full object-contain rounded-full"
+                  priority
                 />
               </div>
               <div>
@@ -392,7 +458,7 @@ export default function PengawasDashboardPage() {
 
             {/* Live Clock on Mobile */}
             <div className="md:hidden text-right font-mono text-xs font-bold text-gold-400 bg-navy-900 px-2.5 py-1 rounded border border-gold-500/30">
-              {currentTimeStr} WIB
+              <LiveClock />
             </div>
           </div>
 
@@ -401,7 +467,7 @@ export default function PengawasDashboardPage() {
             {/* Live Clock on Desktop */}
             <div className="hidden md:flex items-center gap-1.5 font-mono text-xs font-bold text-gold-300 bg-navy-900/90 px-3 py-1.5 rounded-lg border border-gold-500/30">
               <Clock className="w-3.5 h-3.5 text-gold-400" />
-              <span>{currentTimeStr || '08:00:00'} WIB</span>
+              <span><LiveClock fallback="08:00:00" /></span>
             </div>
 
             {/* Audio Unlock Button */}
@@ -618,9 +684,16 @@ export default function PengawasDashboardPage() {
                           }`}
                         >
                           {/* Nama Siswa */}
-                          <td className="py-3 px-3 font-bold text-navy-950">
-                            <div className="flex items-center gap-2">
-                              <span>{b.studentName}</span>
+                          <td className="py-3 px-3 font-bold">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={b.studentMarked ? 'text-red-600 font-extrabold' : 'text-navy-950'}>
+                                {b.studentName}
+                              </span>
+                              {b.studentMarked && (
+                                <span className="text-[10px] bg-red-100 text-red-700 border border-red-200 font-bold px-2 py-0.5 rounded-full">
+                                  Temui Admin
+                                </span>
+                              )}
                               {ongoing && (
                                 <span className="text-[10px] bg-amber-500 text-navy-950 font-black px-2 py-0.5 rounded-full shadow-sm animate-pulse-subtle">
                                   SEDANG BERLANGSUNG
@@ -757,6 +830,37 @@ export default function PengawasDashboardPage() {
           </section>
         ))}
       </main>
+
+      {/* Modal: Notifikasi Temui Admin Terlebih Dahulu */}
+      {adminNoticeModal && (
+        <div className="fixed inset-0 bg-navy-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-red-200 animate-in fade-in zoom-in-95 duration-200">
+            <div className="bg-red-700 text-white p-5 border-b-2 border-red-500">
+              <h3 className="text-base font-bold flex items-center gap-2">
+                <AlertTriangle className="w-5 h-5 text-amber-300 flex-shrink-0" />
+                <span>Perhatian: Temui Admin Terlebih Dahulu</span>
+              </h3>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-900 leading-relaxed">
+                Orang tua siswa <strong>{adminNoticeModal.studentName}</strong> ({adminNoticeModal.className} •{' '}
+                {adminNoticeModal.timeSlot}) harus menemui admin terlebih dahulu sebelum mengambil rapor.
+              </div>
+
+              <div className="flex justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setAdminNoticeModal(null)}
+                  className="px-5 py-2 text-xs font-bold bg-red-600 hover:bg-red-700 text-white rounded-lg shadow transition"
+                >
+                  OK, Mengerti
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Pilih Kelas yang Diawasi (Section 28 & 34) */}
       {showClassModal && (

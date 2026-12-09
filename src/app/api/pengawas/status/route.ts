@@ -18,7 +18,7 @@ export async function POST(req: NextRequest) {
 
     const currentBooking = await prisma.booking.findUnique({
       where: { id: bookingId },
-      include: { student: true, slot: true, class: true },
+      select: { id: true, arrivedAt: true },
     });
 
     if (!currentBooking) {
@@ -59,10 +59,17 @@ export async function POST(req: NextRequest) {
     const updated = await prisma.booking.update({
       where: { id: bookingId },
       data: dataToUpdate,
-      include: {
-        student: true,
-        class: true,
-        slot: true,
+      select: {
+        id: true,
+        slotId: true,
+        parentArrived: true,
+        status: true,
+        arrivedAt: true,
+        servedAt: true,
+        completedAt: true,
+        student: { select: { name: true } },
+        class: { select: { name: true } },
+        slot: { select: { startTime: true, endTime: true } },
       },
     });
 

@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { studentIds, hold } = body;
+    const { studentIds } = body;
 
     if (!Array.isArray(studentIds) || studentIds.length === 0) {
       return NextResponse.json({
@@ -25,9 +25,10 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
-    // Jika hold = true -> active = false (ditahan)
-    // Jika hold = false -> active = true (dilepas / unhold)
-    const newActiveState = hold !== true;
+    // Jika marked/hold = true -> active = false (ditandai)
+    // Jika marked/hold = false -> active = true (hapus tanda)
+    const shouldMark = typeof body.marked === 'boolean' ? body.marked : body.hold === true;
+    const newActiveState = !shouldMark;
 
     const result = await prisma.student.updateMany({
       where: {
@@ -40,7 +41,7 @@ export async function POST(req: NextRequest) {
       },
     });
 
-    const actionText = hold ? 'di-Hold' : 'di-Unhold';
+    const actionText = shouldMark ? 'Ditandai' : 'Dihapus Tandanya';
     return NextResponse.json({
       success: true,
       message: `Berhasil mengubah ${result.count} siswa menjadi ${actionText}.`,

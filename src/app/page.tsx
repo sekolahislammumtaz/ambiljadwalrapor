@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
@@ -68,6 +68,7 @@ export default function HomePage() {
   // Recap state
   const [recapList, setRecapList] = useState<RecapItem[]>([]);
   const [loadingRecap, setLoadingRecap] = useState(false);
+  const classDataAbortRef = useRef<AbortController | null>(null);
 
   // Booking result
   const [submitting, setSubmitting] = useState(false);
@@ -107,26 +108,37 @@ export default function HomePage() {
 
   // When class changes, fetch students, slots, and recap for this class
   const loadClassData = async (classId: string) => {
+    classDataAbortRef.current?.abort();
     if (!classId) {
+      classDataAbortRef.current = null;
       setStudents([]);
       setSlots([]);
       setRecapList([]);
+      setLoadingRecap(false);
       return;
     }
 
+    const controller = new AbortController();
+    classDataAbortRef.current = controller;
+
     try {
       setLoadingRecap(true);
-      const res = await fetch(`/api/public/data?classId=${classId}`);
+      const res = await fetch(`/api/public/data?classId=${classId}`, {
+        signal: controller.signal,
+      });
       const json = await res.json();
       if (json.success) {
         setStudents(json.data.students || []);
         setSlots(json.data.slots || []);
         setRecapList(json.data.bookedRecap || []);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
       console.error('Failed to load class data', err);
     } finally {
-      setLoadingRecap(false);
+      if (classDataAbortRef.current === controller) {
+        setLoadingRecap(false);
+      }
     }
   };
 

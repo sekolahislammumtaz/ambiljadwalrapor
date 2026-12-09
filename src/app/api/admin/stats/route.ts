@@ -18,20 +18,18 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const eventIdParam = searchParams.get('eventId');
 
-    let activeEvent = null;
-    if (eventIdParam) {
-      activeEvent = await prisma.event.findUnique({ where: { id: eventIdParam } });
-    }
-    if (!activeEvent) {
-      activeEvent = await prisma.event.findFirst({
+    const [requestedEvent, fallbackEvent, totalEvents, totalClasses, totalStudents] = await Promise.all([
+      eventIdParam ? prisma.event.findUnique({ where: { id: eventIdParam } }) : Promise.resolve(null),
+      prisma.event.findFirst({
         where: { active: true },
         orderBy: { createdAt: 'desc' },
-      });
-    }
+      }),
+      prisma.event.count(),
+      prisma.class.count({ where: { active: true } }),
+      prisma.student.count(),
+    ]);
 
-    const totalEvents = await prisma.event.count();
-    const totalClasses = await prisma.class.count({ where: { active: true } });
-    const totalStudents = await prisma.student.count({ where: { active: true } });
+    const activeEvent = requestedEvent || fallbackEvent;
 
     let totalSlots = 0;
     let slotsFilled = 0;
@@ -39,18 +37,26 @@ export async function GET(req: NextRequest) {
     let totalBookings = 0;
 
     if (activeEvent) {
-      totalSlots = await prisma.timeSlot.count({
-        where: { eventId: activeEvent.id },
-      });
-      slotsFilled = await prisma.timeSlot.count({
-        where: { eventId: activeEvent.id, status: 'BOOKED' },
-      });
-      slotsAvailable = await prisma.timeSlot.count({
-        where: { eventId: activeEvent.id, status: 'AVAILABLE' },
-      });
-      totalBookings = await prisma.booking.count({
-        where: { eventId: activeEvent.id },
-      });
+      const [slotGroups, bookingsCount] = await Promise.all([
+        prisma.timeSlot.groupBy({
+          by: ['status'],
+          where: { eventId: activeEvent.id },
+          _count: true,
+        }),
+        prisma.booking.count({
+          where: { eventId: activeEvent.id },
+        }),
+      ]);
+
+      for (const group of slotGroups) {
+        totalSlots += group._count;
+        if (group.status === 'BOOKED') {
+          slotsFilled = group._count;
+        } else if (group.status === 'AVAILABLE') {
+          slotsAvailable = group._count;
+        }
+      }
+      totalBookings = bookingsCount;
     }
 
     const fillPercentage = totalSlots > 0 ? Math.round((slotsFilled / totalSlots) * 100) : 0;

@@ -9,74 +9,68 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const classId = searchParams.get('classId');
 
-    // 1. Settings
-    const setting = await prisma.appSetting.findFirst() || {
+    const [rawSetting, activeEvent, rawClasses] = await Promise.all([
+      prisma.appSetting.findFirst({
+        select: { title: true, subtitle: true, logo: true },
+      }),
+      prisma.event.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, date: true, startTime: true },
+      }),
+      prisma.class.findMany({
+        where: { active: true },
+        select: { id: true, name: true },
+      }),
+    ]);
+
+    const setting = rawSetting || {
       title: 'Jadwal Pengambilan Rapor',
       subtitle: 'Silakan pilih jadwal pengambilan rapor Ananda',
       logo: '/mumtaz.png',
     };
 
-    // 2. Active Event
-    const activeEvent = await prisma.event.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    // 3. Active Classes (diurutkan dari kelas 7 ke 12)
-    const rawClasses = await prisma.class.findMany({
-      where: { active: true },
-    });
     const classes = sortClassesNaturally(rawClasses);
 
-    let students: any[] = [];
-    let slots: any[] = [];
+    let students: { id: string; name: string }[] = [];
+    let slots: { id: string; startTime: string; endTime: string; status: string }[] = [];
     let bookedRecap: any[] = [];
 
     if (activeEvent && classId) {
-      // Siswa kelas ini yang belum booking pada event aktif ini
-      const existingBookings = await prisma.booking.findMany({
-        where: {
-          eventId: activeEvent.id,
-          classId: classId,
-        },
-        select: {
-          studentId: true,
-        },
-      });
-      const bookedStudentIds = new Set(existingBookings.map((b) => b.studentId));
-
-      students = await prisma.student.findMany({
-        where: {
-          classId: classId,
-          active: true,
-          id: {
-            notIn: Array.from(bookedStudentIds),
+      const [allStudents, classSlots, rawBookings] = await Promise.all([
+        prisma.student.findMany({
+          where: { classId },
+          orderBy: { name: 'asc' },
+          select: { id: true, name: true },
+        }),
+        prisma.timeSlot.findMany({
+          where: {
+            eventId: activeEvent.id,
+            classId: classId,
           },
-        },
-        orderBy: { name: 'asc' },
-      });
+          orderBy: { startTime: 'asc' },
+          select: { id: true, startTime: true, endTime: true, status: true },
+        }),
+        prisma.booking.findMany({
+          where: {
+            eventId: activeEvent.id,
+            classId: classId,
+          },
+          select: {
+            id: true,
+            studentId: true,
+            status: true,
+            student: { select: { name: true } },
+            slot: { select: { startTime: true, endTime: true } },
+          },
+        }),
+      ]);
 
-      // Semua slot waktu kelas ini pada event ini (urut startTime ASC)
-      slots = await prisma.timeSlot.findMany({
-        where: {
-          eventId: activeEvent.id,
-          classId: classId,
-        },
-        orderBy: { startTime: 'asc' },
-      });
+      const bookedStudentIds = new Set(rawBookings.map((b) => b.studentId));
+      students = allStudents.filter((s) => !bookedStudentIds.has(s.id));
+      slots = classSlots;
 
-      // Rekapan booking untuk kelas ini (HANYA YANG SUDAH BOOKED, URUT START TIME ASC DARI PAGI KE SIANG)
-      const rawBookings = await prisma.booking.findMany({
-        where: {
-          eventId: activeEvent.id,
-          classId: classId,
-        },
-        include: {
-          student: true,
-          class: true,
-          slot: true,
-        },
-      });
+      const className = classes.find((c) => c.id === classId)?.name || '';
 
       // Urutkan berdasarkan slot.startTime dari paling pagi ke paling siang
       rawBookings.sort((a, b) => (a.slot?.startTime || '').localeCompare(b.slot?.startTime || ''));
@@ -85,7 +79,7 @@ export async function GET(req: NextRequest) {
         no: idx + 1,
         id: b.id,
         studentName: b.student.name,
-        className: b.class.name,
+        className,
         timeSlot: `${b.slot.startTime}–${b.slot.endTime}`,
         startTime: b.slot.startTime,
         endTime: b.slot.endTime,

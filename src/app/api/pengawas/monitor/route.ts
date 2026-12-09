@@ -55,26 +55,38 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Ambil data kelas-kelas tersebut
-    const classes = await prisma.class.findMany({
-      where: {
-        id: { in: targetClassIds },
-      },
-      orderBy: { name: 'asc' },
-    });
-
-    // Ambil seluruh bookings untuk kelas-kelas ini di event aktif
-    const rawBookings = await prisma.booking.findMany({
-      where: {
-        eventId: activeEvent.id,
-        classId: { in: targetClassIds },
-      },
-      include: {
-        student: true,
-        class: true,
-        slot: true,
-      },
-    });
+    // Ambil data kelas-kelas dan seluruh bookings secara paralel dengan lean select
+    const [classes, rawBookings] = await Promise.all([
+      prisma.class.findMany({
+        where: {
+          id: { in: targetClassIds },
+        },
+        orderBy: { name: 'asc' },
+        select: {
+          id: true,
+          name: true,
+        },
+      }),
+      prisma.booking.findMany({
+        where: {
+          eventId: activeEvent.id,
+          classId: { in: targetClassIds },
+        },
+        select: {
+          id: true,
+          slotId: true,
+          classId: true,
+          parentArrived: true,
+          status: true,
+          arrivedAt: true,
+          servedAt: true,
+          completedAt: true,
+          student: { select: { name: true, active: true } },
+          class: { select: { name: true } },
+          slot: { select: { startTime: true, endTime: true } },
+        },
+      }),
+    ]);
 
     // Urutkan bookings berdasarkan slot.startTime ASC (paling pagi ke paling siang)
     rawBookings.sort((a, b) => (a.slot?.startTime || '').localeCompare(b.slot?.startTime || ''));
@@ -107,6 +119,7 @@ export async function GET(req: NextRequest) {
           id: b.id,
           slotId: b.slotId,
           studentName: b.student.name,
+          studentMarked: b.student.active === false,
           className: b.class.name,
           classId: b.classId,
           startTime: b.slot.startTime,

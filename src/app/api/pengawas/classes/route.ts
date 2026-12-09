@@ -13,14 +13,15 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const activeEvent = await prisma.event.findFirst({
-      where: { active: true },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    const rawClasses = await prisma.class.findMany({
-      where: { active: true },
-    });
+    const [activeEvent, rawClasses] = await Promise.all([
+      prisma.event.findFirst({
+        where: { active: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.class.findMany({
+        where: { active: true },
+      }),
+    ]);
     const classes = sortClassesNaturally(rawClasses);
 
     let selectedClassIds: string[] = [];
@@ -31,6 +32,7 @@ export async function GET(req: NextRequest) {
           supervisorId: user.userId,
           eventId: activeEvent.id,
         },
+        select: { classId: true },
       });
       selectedClassIds = supervisions.map((s) => s.classId);
     }

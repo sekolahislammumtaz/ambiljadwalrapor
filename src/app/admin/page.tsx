@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -78,9 +78,11 @@ export default function AdminDashboardPage() {
   // Filters for Recap
   const [recapClassFilter, setRecapClassFilter] = useState('');
   const [recapSearch, setRecapSearch] = useState('');
+  const [debouncedRecapSearch, setDebouncedRecapSearch] = useState('');
   const [recapStatusFilter, setRecapStatusFilter] = useState('ALL');
+  const recapAbortRef = useRef<AbortController | null>(null);
 
-  // Administrasi (Hold & Unhold) State
+  // Administrasi (Tandai & Hapus Tanda) State
   const [adminSubTab, setAdminSubTab] = useState<'active' | 'held'>('active');
   const [adminClassFilter, setAdminClassFilter] = useState('');
   const [adminSearch, setAdminSearch] = useState('');
@@ -163,9 +165,16 @@ export default function AdminDashboardPage() {
     try {
       setLoading(true);
 
-      // Load Stats
-      const resStats = await fetch('/api/admin/stats');
-      const jsonStats = await resStats.json();
+      const [jsonStats, jsonEvents, jsonClasses, jsonSup, jsonSet] = await Promise.all([
+        fetch('/api/admin/stats').then((r) => r.json()),
+        fetch('/api/admin/events').then((r) => r.json()),
+        fetch('/api/admin/classes').then((r) => r.json()),
+        fetch('/api/admin/supervisors').then((r) => r.json()),
+        fetch('/api/admin/settings').then((r) => r.json()),
+        fetchRecapData(),
+        fetchStudentsData(),
+      ]);
+
       if (jsonStats.success) {
         setStats(jsonStats.stats);
         setActiveEvent(jsonStats.activeEvent);
@@ -173,31 +182,10 @@ export default function AdminDashboardPage() {
         if (jsonStats.activeEvent?.breakEnd) setGenBreakEnd(jsonStats.activeEvent.breakEnd);
       }
 
-      // Load Events
-      const resEvents = await fetch('/api/admin/events');
-      const jsonEvents = await resEvents.json();
       if (jsonEvents.success) setEvents(jsonEvents.data || []);
-
-      // Load Classes
-      const resClasses = await fetch('/api/admin/classes');
-      const jsonClasses = await resClasses.json();
       if (jsonClasses.success) setClasses(jsonClasses.data || []);
-
-      // Load Supervisors
-      const resSup = await fetch('/api/admin/supervisors');
-      const jsonSup = await resSup.json();
       if (jsonSup.success) setSupervisors(jsonSup.data || []);
-
-      // Load Settings
-      const resSet = await fetch('/api/admin/settings');
-      const jsonSet = await resSet.json();
       if (jsonSet.success) setAppSetting(jsonSet.data);
-
-      // Load Recap
-      fetchRecapData();
-
-      // Load Students
-      fetchStudentsData();
     } catch (e) {
       console.error('Error loading data', e);
     } finally {
@@ -218,24 +206,36 @@ export default function AdminDashboardPage() {
   };
 
   const fetchRecapData = async () => {
+    recapAbortRef.current?.abort();
+    const controller = new AbortController();
+    recapAbortRef.current = controller;
+
     try {
       let url = `/api/admin/recap?`;
       if (recapClassFilter) url += `&classId=${recapClassFilter}`;
       if (recapSearch) url += `&search=${encodeURIComponent(recapSearch)}`;
       if (recapStatusFilter !== 'ALL') url += `&status=${recapStatusFilter}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
       const json = await res.json();
       if (json.success) setRecapData(json.data || []);
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.name === 'AbortError') return;
       console.error('Error fetching recap data', e);
     }
   };
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedRecapSearch(recapSearch);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [recapSearch]);
+
+  useEffect(() => {
     if (activeTab === 'recap') {
       fetchRecapData();
     }
-  }, [recapClassFilter, recapSearch, recapStatusFilter, activeTab]);
+  }, [recapClassFilter, debouncedRecapSearch, recapStatusFilter, activeTab]);
 
   // Handle Add Class
   const handleAddClass = async (e: React.FormEvent) => {
@@ -291,7 +291,6 @@ export default function AdminDashboardPage() {
       if (json.success) {
         showNotification('success', `Siswa "${newStudentName}" berhasil ditambahkan.`);
         setNewStudentName('');
-        fetchStudentsData();
         loadAllData();
       } else {
         showNotification('error', json.message);
@@ -317,7 +316,6 @@ export default function AdminDashboardPage() {
         showNotification('success', json.message);
         setShowBulkModal(false);
         setBulkNamesText('');
-        fetchStudentsData();
         loadAllData();
       } else {
         showNotification('error', json.message);
@@ -337,7 +335,6 @@ export default function AdminDashboardPage() {
       const json = await res.json();
       if (json.success) {
         showNotification('success', `Siswa "${name}" berhasil dihapus.`);
-        fetchStudentsData();
         loadAllData();
       } else {
         showNotification('error', json.message);
@@ -429,7 +426,6 @@ export default function AdminDashboardPage() {
       if (json.success) {
         showNotification('success', json.message);
         setSingleDeleteTarget(null);
-        fetchRecapData();
         loadAllData();
       } else {
         showNotification('error', json.message);
@@ -464,7 +460,6 @@ export default function AdminDashboardPage() {
         showNotification('success', json.message);
         setShowDeleteAllModal(false);
         setAdminPasswordInput('');
-        fetchRecapData();
         loadAllData();
       } else {
         showNotification('error', json.message);
@@ -559,10 +554,10 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // --- ADMINISTRASI (HOLD / UNHOLD) LOGIC ---
+  // --- ADMINISTRASI (TANDAI / HAPUS TANDA) LOGIC ---
   const filteredAdminStudents = useMemo(() => {
     return students.filter((s) => {
-      // 1. Filter sub-tab (active vs held)
+      // 1. Filter sub-tab (normal vs ditandai)
       if (adminSubTab === 'active' && s.active === false) return false;
       if (adminSubTab === 'held' && s.active !== false) return false;
 
@@ -614,17 +609,17 @@ export default function AdminDashboardPage() {
       const res = await fetch('/api/admin/students/hold', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentIds: ids, hold: true }),
+        body: JSON.stringify({ studentIds: ids, marked: true }),
       });
       const json = await res.json();
       if (json.success) {
-        showNotification('success', json.message || `Berhasil menahan ${ids.length} siswa.`);
+        showNotification('success', json.message || `Berhasil menandai ${ids.length} siswa.`);
         setSelectedAdminStudentIds([]);
         setHoldModalOpen(false);
         setTargetSingleStudent(null);
         await fetchStudentsData();
       } else {
-        showNotification('error', json.message || 'Gagal menahan siswa');
+        showNotification('error', json.message || 'Gagal menandai siswa');
       }
     } catch (err: any) {
       showNotification('error', err.message || 'Terjadi kesalahan sistem');
@@ -640,17 +635,17 @@ export default function AdminDashboardPage() {
       const res = await fetch('/api/admin/students/hold', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ studentIds: ids, hold: false }),
+        body: JSON.stringify({ studentIds: ids, marked: false }),
       });
       const json = await res.json();
       if (json.success) {
-        showNotification('success', json.message || `Berhasil melepas hold ${ids.length} siswa.`);
+        showNotification('success', json.message || `Berhasil menghapus tanda ${ids.length} siswa.`);
         setSelectedAdminStudentIds([]);
         setUnholdModalOpen(false);
         setTargetSingleStudent(null);
         await fetchStudentsData();
       } else {
-        showNotification('error', json.message || 'Gagal melepas hold siswa');
+        showNotification('error', json.message || 'Gagal menghapus tanda siswa');
       }
     } catch (err: any) {
       showNotification('error', err.message || 'Terjadi kesalahan sistem');
@@ -677,6 +672,7 @@ export default function AdminDashboardPage() {
               width={40}
               height={40}
               className="w-full h-full object-contain rounded-full"
+              priority
             />
           </div>
           <div>
@@ -748,7 +744,7 @@ export default function AdminDashboardPage() {
               {activeTab === 'events' && 'Pengaturan Event & Periode'}
               {activeTab === 'classes' && 'Manajemen Kelas'}
               {activeTab === 'students' && 'Manajemen Data Siswa'}
-              {activeTab === 'administrasi' && 'Administrasi & Status Hold Siswa'}
+              {activeTab === 'administrasi' && 'Administrasi & Penandaan Siswa'}
               {activeTab === 'generator' && 'Generator Slot Jadwal'}
               {activeTab === 'recap' && 'Rekap Pengambilan Rapor'}
               {activeTab === 'supervisors' && 'Manajemen Akun Pengawas'}
@@ -1271,7 +1267,7 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* TAB: ADMINISTRASI & HOLD/UNHOLD SISWA */}
+          {/* TAB: ADMINISTRASI & PENANDAAN SISWA */}
           {activeTab === 'administrasi' && (
             <div className="space-y-6">
               {/* Header Card */}
@@ -1283,10 +1279,10 @@ export default function AdminDashboardPage() {
                     </div>
                     <div>
                       <h3 className="text-base font-extrabold text-navy-950">
-                        Administrasi & Pengendalian Akses Siswa
+                        Administrasi & Penandaan Siswa
                       </h3>
                       <p className="text-xs text-slate-500 mt-0.5">
-                        Tahan (Hold) siswa yang belum menyelesaikan administrasi agar namanya tidak tampil di halaman utama, atau lepaskan (Unhold) agar dapat memilih jadwal kembali.
+                        Tandai siswa yang perlu menyelesaikan administrasi agar namanya berwarna merah di dashboard pengawas dan pengawas mendapat notifikasi untuk mengarahkan orang tua menemui admin terlebih dahulu sebelum ambil rapor.
                       </p>
                     </div>
                   </div>
@@ -1306,7 +1302,7 @@ export default function AdminDashboardPage() {
 
                   <div className="bg-emerald-50/60 border border-emerald-200/80 rounded-xl p-3.5 flex items-center justify-between">
                     <div>
-                      <p className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">Siswa Aktif (Tampil di Web)</p>
+                      <p className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">Siswa Normal</p>
                       <p className="text-xl font-black text-emerald-900 mt-0.5">{activeStudentsCount}</p>
                     </div>
                     <div className="w-9 h-9 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center">
@@ -1316,7 +1312,7 @@ export default function AdminDashboardPage() {
 
                   <div className="bg-rose-50/60 border border-rose-200/80 rounded-xl p-3.5 flex items-center justify-between">
                     <div>
-                      <p className="text-[11px] font-bold text-rose-800 uppercase tracking-wider">Siswa Di-Hold (Ditahan)</p>
+                      <p className="text-[11px] font-bold text-rose-800 uppercase tracking-wider">Siswa Ditandai (Temui Admin)</p>
                       <p className="text-xl font-black text-rose-900 mt-0.5">{heldStudentsCount}</p>
                     </div>
                     <div className="w-9 h-9 rounded-lg bg-rose-100 text-rose-800 flex items-center justify-center">
@@ -1329,7 +1325,7 @@ export default function AdminDashboardPage() {
               {/* Filter, Search & Sub-Tabs */}
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-4">
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  {/* Sub-Tabs: Siswa Aktif vs Siswa di-Hold */}
+                  {/* Sub-Tabs: Siswa Normal vs Siswa Ditandai */}
                   <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
                     <button
                       type="button"
@@ -1341,7 +1337,7 @@ export default function AdminDashboardPage() {
                       }`}
                     >
                       <UserCheck className="w-3.5 h-3.5" />
-                      <span>Daftar Siswa Aktif</span>
+                      <span>Daftar Siswa Normal</span>
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
                           adminSubTab === 'active' ? 'bg-gold-500 text-navy-950' : 'bg-slate-200 text-slate-700'
@@ -1361,7 +1357,7 @@ export default function AdminDashboardPage() {
                       }`}
                     >
                       <UserX className="w-3.5 h-3.5" />
-                      <span>Daftar Siswa di-Hold</span>
+                      <span>Daftar Siswa Ditandai</span>
                       <span
                         className={`px-1.5 py-0.2 rounded-full text-[10px] font-extrabold ${
                           adminSubTab === 'held' ? 'bg-white text-rose-800' : 'bg-rose-100 text-rose-800'
@@ -1433,7 +1429,7 @@ export default function AdminDashboardPage() {
                         className="px-4 py-2 bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow transition flex items-center gap-1.5"
                       >
                         <PauseCircle className="w-4 h-4" />
-                        <span>Hold Siswa Terpilih ({selectedAdminStudentIds.length})</span>
+                        <span>Tandai Siswa Terpilih ({selectedAdminStudentIds.length})</span>
                       </button>
                     ) : (
                       <button
@@ -1446,7 +1442,7 @@ export default function AdminDashboardPage() {
                         className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white font-bold text-xs rounded-xl shadow transition flex items-center gap-1.5"
                       >
                         <PlayCircle className="w-4 h-4" />
-                        <span>Unhold Siswa Terpilih ({selectedAdminStudentIds.length})</span>
+                        <span>Hapus Tanda Terpilih ({selectedAdminStudentIds.length})</span>
                       </button>
                     )}
                   </div>
@@ -1475,7 +1471,7 @@ export default function AdminDashboardPage() {
                         <th className="py-3 px-4">Nama Siswa</th>
                         <th className="py-3 px-4 w-40">Kelas</th>
                         <th className="py-3 px-4 w-40 text-center">Status Jadwal</th>
-                        <th className="py-3 px-4 w-44 text-center">Status Akses Web</th>
+                        <th className="py-3 px-4 w-44 text-center">Status Administrasi</th>
                         <th className="py-3 px-4 w-28 text-center">Aksi</th>
                       </tr>
                     </thead>
@@ -1488,9 +1484,9 @@ export default function AdminDashboardPage() {
                                 <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center">
                                   <CheckCircle className="w-6 h-6" />
                                 </div>
-                                <p className="font-bold text-slate-700 text-sm">Tidak ada siswa yang sedang di-Hold</p>
+                                <p className="font-bold text-slate-700 text-sm">Tidak ada siswa yang sedang ditandai</p>
                                 <p className="text-xs text-slate-400 max-w-sm">
-                                  Semua siswa aktif dan dapat memilih jadwal pengambilan rapor di halaman utama.
+                                  Semua siswa berstatus normal dan tidak memerlukan arahan khusus menemui admin.
                                 </p>
                               </div>
                             ) : (
@@ -1504,7 +1500,7 @@ export default function AdminDashboardPage() {
                       ) : (
                         filteredAdminStudents.map((s, idx) => {
                           const isSelected = selectedAdminStudentIds.includes(s.id);
-                          const isHeld = s.active === false;
+                          const isMarked = s.active === false;
                           const hasBooking = s.bookings && s.bookings.length > 0;
 
                           return (
@@ -1541,20 +1537,20 @@ export default function AdminDashboardPage() {
                                 )}
                               </td>
                               <td className="py-2.5 px-4 text-center">
-                                {isHeld ? (
+                                {isMarked ? (
                                   <span className="inline-flex items-center gap-1 bg-rose-100 text-rose-800 font-bold px-2.5 py-0.5 rounded-full text-[11px] border border-rose-200">
                                     <PauseCircle className="w-3 h-3" />
-                                    <span>Di-Hold (Tidak Tampil)</span>
+                                    <span>Ditandai (Temui Admin)</span>
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 font-bold px-2.5 py-0.5 rounded-full text-[11px] border border-emerald-200">
                                     <CheckCircle className="w-3 h-3" />
-                                    <span>Aktif (Tampil di Web)</span>
+                                    <span>Normal</span>
                                   </span>
                                 )}
                               </td>
                               <td className="py-2.5 px-4 text-center">
-                                {isHeld ? (
+                                {isMarked ? (
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1562,10 +1558,10 @@ export default function AdminDashboardPage() {
                                       setUnholdModalOpen(true);
                                     }}
                                     className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] rounded-lg transition inline-flex items-center gap-1"
-                                    title="Lepas Hold (Unhold)"
+                                    title="Hapus Tanda Siswa"
                                   >
                                     <PlayCircle className="w-3 h-3" />
-                                    <span>Unhold</span>
+                                    <span>Hapus Tanda</span>
                                   </button>
                                 ) : (
                                   <button
@@ -1575,10 +1571,10 @@ export default function AdminDashboardPage() {
                                       setHoldModalOpen(true);
                                     }}
                                     className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px] rounded-lg transition inline-flex items-center gap-1"
-                                    title="Tahan Siswa (Hold)"
+                                    title="Tandai Siswa (Temui Admin)"
                                   >
                                     <PauseCircle className="w-3 h-3" />
-                                    <span>Hold</span>
+                                    <span>Tandai</span>
                                   </button>
                                 )}
                               </td>
@@ -2228,23 +2224,23 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 4: KONFIRMASI HOLD SISWA */}
+      {/* MODAL 4: KONFIRMASI TANDAI SISWA */}
       {holdModalOpen && (
         <div className="fixed inset-0 bg-navy-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95">
             <div className="bg-rose-950 text-white p-5 border-b-2 border-rose-500">
               <h3 className="text-base font-bold flex items-center gap-2">
                 <UserX className="w-5 h-5 text-rose-400" />
-                <span>Konfirmasi Hold Siswa</span>
+                <span>Konfirmasi Tandai Siswa</span>
               </h3>
               <p className="text-xs text-rose-300 mt-0.5">
-                Menahan akses pemilihan jadwal pengambilan rapor
+                Menandai siswa agar orang tua menemui admin terlebih dahulu
               </p>
             </div>
 
             <div className="p-6 space-y-4">
               <p className="text-xs text-slate-600 leading-relaxed">
-                Anda akan menahan (Hold){' '}
+                Anda akan menandai{' '}
                 <strong>
                   {targetSingleStudent
                     ? `1 siswa (${targetSingleStudent.name})`
@@ -2256,19 +2252,20 @@ export default function AdminDashboardPage() {
               <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1">
                 <p className="font-bold flex items-center gap-1.5">
                   <ShieldAlert className="w-4 h-4 text-rose-600" />
-                  <span>Dampak Penahanan (Hold):</span>
+                  <span>Dampak Penandaan Siswa:</span>
                 </p>
                 <ul className="list-disc list-inside text-[11px] text-rose-700 pl-1 space-y-0.5">
-                  <li>Nama siswa <strong>tidak akan muncul</strong> pada pilihan nama di web utama orang tua.</li>
-                  <li>Orang tua tidak dapat memesan jadwal untuk siswa yang di-Hold.</li>
-                  <li>Status dapat dikembalikan sewaktu-waktu di menu Unhold.</li>
+                  <li>Siswa yang ditandai <strong>tetap muncul di web</strong> dan tetap bisa mengambil jadwal rapor.</li>
+                  <li>Nama siswa akan <strong>berwarna merah</strong> di dashboard pengawas.</li>
+                  <li>Pengawas mendapat notifikasi agar orang tua menemui admin terlebih dahulu sebelum ambil rapor.</li>
+                  <li>Status dapat dikembalikan sewaktu-waktu melalui tombol Hapus Tanda.</li>
                 </ul>
               </div>
 
-              {/* Daftar Siswa yang akan di-Hold */}
+              {/* Daftar Siswa yang akan Ditandai */}
               <div>
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Daftar Siswa yang Ditahan:
+                  Daftar Siswa yang Ditandai:
                 </p>
                 <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1 bg-slate-50">
                   {(targetSingleStudent
@@ -2316,7 +2313,7 @@ export default function AdminDashboardPage() {
                   ) : (
                     <UserX className="w-3.5 h-3.5" />
                   )}
-                  <span>Ya, Tahan (Hold) Siswa</span>
+                  <span>Ya, Tandai Siswa</span>
                 </button>
               </div>
             </div>
@@ -2324,23 +2321,23 @@ export default function AdminDashboardPage() {
         </div>
       )}
 
-      {/* MODAL 5: KONFIRMASI UNHOLD SISWA */}
+      {/* MODAL 5: KONFIRMASI HAPUS TANDA SISWA */}
       {unholdModalOpen && (
         <div className="fixed inset-0 bg-navy-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-slate-200 animate-in fade-in zoom-in-95">
             <div className="bg-emerald-950 text-white p-5 border-b-2 border-emerald-500">
               <h3 className="text-base font-bold flex items-center gap-2">
                 <UserCheck className="w-5 h-5 text-emerald-400" />
-                <span>Konfirmasi Unhold Siswa</span>
+                <span>Konfirmasi Hapus Tanda Siswa</span>
               </h3>
               <p className="text-xs text-emerald-300 mt-0.5">
-                Mengembalikan akses pemilihan jadwal pengambilan rapor
+                Mengembalikan status administrasi siswa menjadi normal
               </p>
             </div>
 
             <div className="p-6 space-y-4">
               <p className="text-xs text-slate-600 leading-relaxed">
-                Anda akan mengaktifkan kembali (Unhold){' '}
+                Anda akan menghapus tanda pada{' '}
                 <strong>
                   {targetSingleStudent
                     ? `1 siswa (${targetSingleStudent.name})`
@@ -2352,18 +2349,18 @@ export default function AdminDashboardPage() {
               <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 space-y-1">
                 <p className="font-bold flex items-center gap-1.5">
                   <CheckCircle className="w-4 h-4 text-emerald-600" />
-                  <span>Dampak Pembukaan (Unhold):</span>
+                  <span>Dampak Penghapusan Tanda:</span>
                 </p>
                 <ul className="list-disc list-inside text-[11px] text-emerald-700 pl-1 space-y-0.5">
-                  <li>Nama siswa akan <strong>langsung muncul kembali</strong> di halaman utama web orang tua.</li>
-                  <li>Orang tua dapat memilih dan memesan jadwal rapor secara normal.</li>
+                  <li>Status administrasi siswa akan kembali menjadi <strong>Normal</strong>.</li>
+                  <li>Nama siswa di dashboard pengawas tidak lagi berwarna merah dan tidak memunculkan notifikasi temui admin.</li>
                 </ul>
               </div>
 
-              {/* Daftar Siswa yang akan di-Unhold */}
+              {/* Daftar Siswa yang akan Dihapus Tandanya */}
               <div>
                 <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                  Daftar Siswa yang Dibuka (Unhold):
+                  Daftar Siswa yang Dihapus Tandanya:
                 </p>
                 <div className="max-h-36 overflow-y-auto border border-slate-200 rounded-lg p-2 space-y-1 bg-slate-50">
                   {(targetSingleStudent
@@ -2411,7 +2408,7 @@ export default function AdminDashboardPage() {
                   ) : (
                     <UserCheck className="w-3.5 h-3.5" />
                   )}
-                  <span>Ya, Buka (Unhold) Siswa</span>
+                  <span>Ya, Hapus Tanda Siswa</span>
                 </button>
               </div>
             </div>

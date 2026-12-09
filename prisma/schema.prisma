@@ -35,6 +35,7 @@ model Class {
   bookings     Booking[]
   supervisors  SupervisorClass[]
 
+  @@index([active])
   @@map("classes")
 }
 
@@ -49,6 +50,7 @@ model Student {
   bookings  Booking[]
 
   @@unique([name, classId])
+  @@index([classId, name])
   @@map("students")
 }
 
@@ -67,6 +69,7 @@ model Event {
   bookings        Booking[]
   supervisors     SupervisorClass[]
 
+  @@index([active, createdAt])
   @@map("events")
 }
 
@@ -84,6 +87,7 @@ model TimeSlot {
   booking   Booking?
 
   @@unique([eventId, classId, startTime, endTime])
+  @@index([eventId, status])
   @@map("time_slots")
 }
 
@@ -108,6 +112,7 @@ model Booking {
 
   @@unique([eventId, slotId])
   @@unique([eventId, studentId])
+  @@index([eventId, classId])
   @@map("bookings")
 }
 
@@ -122,6 +127,7 @@ model SupervisorClass {
   createdAt    DateTime @default(now())
 
   @@unique([supervisorId, classId, eventId])
+  @@index([supervisorId, eventId])
   @@map("supervisor_classes")
 }
 

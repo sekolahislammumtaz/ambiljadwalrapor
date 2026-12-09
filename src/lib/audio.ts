@@ -8,15 +8,18 @@ class BellAudioManager {
   private playedSlotIds: Set<string> = new Set();
   private loopInterval: any = null;
 
-  constructor() {
-    if (typeof window !== 'undefined') {
+  private ensureAudio(): HTMLAudioElement | null {
+    if (!this.audio && typeof window !== 'undefined') {
       try {
-        this.audio = new Audio('/bell.mp3');
-        this.audio.preload = 'auto';
+        const audio = new Audio();
+        audio.preload = 'none';
+        audio.src = '/bell.mp3';
+        this.audio = audio;
       } catch (e) {
         console.warn('Audio element creation failed, using Web Audio fallback', e);
       }
     }
+    return this.audio;
   }
 
   // Interaksi pertama pengawas untuk bypass browser autoplay policy
@@ -33,10 +36,11 @@ class BellAudioManager {
           }
         }
 
-        if (this.audio) {
-          this.audio.play().then(() => {
-            this.audio?.pause();
-            if (this.audio) this.audio.currentTime = 0;
+        const audio = this.ensureAudio();
+        if (audio) {
+          audio.play().then(() => {
+            audio.pause();
+            audio.currentTime = 0;
           }).catch(() => {});
         }
         this.isUnlocked = true;
@@ -103,10 +107,11 @@ class BellAudioManager {
 
     // Coba putar /bell.mp3
     let mp3Played = false;
-    if (this.audio) {
+    const audio = this.ensureAudio();
+    if (audio) {
       try {
-        this.audio.currentTime = 0;
-        const playPromise = this.audio.play();
+        audio.currentTime = 0;
+        const playPromise = audio.play();
         if (playPromise !== undefined) {
           playPromise
             .then(() => {
