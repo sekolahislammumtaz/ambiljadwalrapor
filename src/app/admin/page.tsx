@@ -96,6 +96,7 @@ export default function AdminDashboardPage() {
   const [genClassId, setGenClassId] = useState('');
   const [genDuration, setGenDuration] = useState(15);
   const [genStudentCount, setGenStudentCount] = useState<number | ''>('');
+  const [genStartTime, setGenStartTime] = useState('08:00');
   const [genBreakStart, setGenBreakStart] = useState('11:45');
   const [genBreakEnd, setGenBreakEnd] = useState('13:00');
   const [genPreview, setGenPreview] = useState<any>(null);
@@ -178,6 +179,7 @@ export default function AdminDashboardPage() {
       if (jsonStats.success) {
         setStats(jsonStats.stats);
         setActiveEvent(jsonStats.activeEvent);
+        if (jsonStats.activeEvent?.startTime) setGenStartTime(jsonStats.activeEvent.startTime);
         if (jsonStats.activeEvent?.breakStart) setGenBreakStart(jsonStats.activeEvent.breakStart);
         if (jsonStats.activeEvent?.breakEnd) setGenBreakEnd(jsonStats.activeEvent.breakEnd);
       }
@@ -360,6 +362,7 @@ export default function AdminDashboardPage() {
           classId: genClassId,
           durationMinutes: Number(genDuration),
           studentCount: genStudentCount ? Number(genStudentCount) : undefined,
+          startTime: genStartTime,
           breakStart: genBreakStart,
           breakEnd: genBreakEnd,
           save: false,
@@ -391,6 +394,7 @@ export default function AdminDashboardPage() {
           classId: genClassId,
           durationMinutes: Number(genDuration),
           studentCount: genStudentCount ? Number(genStudentCount) : undefined,
+          startTime: genStartTime,
           breakStart: genBreakStart,
           breakEnd: genBreakEnd,
           save: true,
@@ -1596,11 +1600,11 @@ export default function AdminDashboardPage() {
                 <div className="border-b border-slate-100 pb-3">
                   <h3 className="text-base font-bold text-navy-950">Generator Otomatis Slot Pengambilan Rapor</h3>
                   <p className="text-xs text-slate-500 mt-1">
-                    Aturan otomatis: Mulai pukul 08.00 WIB. Waktu istirahat {genBreakStart}–{genBreakEnd} WIB dilewati secara otomatis tanpa bertabrakan.
+                    Aturan otomatis: Mulai pukul {genStartTime} WIB. Waktu istirahat {genBreakStart}–{genBreakEnd} WIB dilewati secara otomatis tanpa bertabrakan.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-navy-950 mb-1">Pilih Kelas</label>
                     <select
@@ -1646,6 +1650,19 @@ export default function AdminDashboardPage() {
                       value={genStudentCount}
                       onChange={(e) => {
                         setGenStudentCount(Number(e.target.value));
+                        setGenPreview(null);
+                      }}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-navy-950 mb-1">Jam Mulai</label>
+                    <input
+                      type="time"
+                      value={genStartTime}
+                      onChange={(e) => {
+                        setGenStartTime(e.target.value);
                         setGenPreview(null);
                       }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs"
@@ -1701,7 +1718,7 @@ export default function AdminDashboardPage() {
                         Hasil Generator: {genPreview.totalSlots} Slot Jadwal
                       </h4>
                       <p className="text-xs text-slate-500">
-                        Durasi: {genDuration} menit • Melompati istirahat {genPreview.breakStart || genBreakStart}–{genPreview.breakEnd || genBreakEnd}
+                        Mulai: {genPreview.startTime || genStartTime} • Durasi: {genDuration} menit • Melompati istirahat {genPreview.breakStart || genBreakStart}–{genPreview.breakEnd || genBreakEnd}
                       </p>
                     </div>
 

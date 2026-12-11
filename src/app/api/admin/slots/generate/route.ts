@@ -17,6 +17,7 @@ export async function POST(req: NextRequest) {
       classId,
       durationMinutes = 15,
       studentCount,
+      startTime,
       breakStart,
       breakEnd,
       save = false,
@@ -58,9 +59,16 @@ export async function POST(req: NextRequest) {
       }, { status: 400 });
     }
 
+    const effectiveStartTime = startTime || event.startTime || '08:00';
     const effectiveBreakStart = breakStart || event.breakStart || '11:45';
     const effectiveBreakEnd = breakEnd || event.breakEnd || '13:00';
     const timeRegex = /^\d{2}:\d{2}$/;
+    if (typeof effectiveStartTime !== 'string' || !timeRegex.test(effectiveStartTime)) {
+      return NextResponse.json({
+        success: false,
+        message: 'Format jam mulai tidak valid (gunakan HH:MM).',
+      }, { status: 400 });
+    }
     if (
       typeof effectiveBreakStart !== 'string' ||
       typeof effectiveBreakEnd !== 'string' ||
@@ -75,7 +83,7 @@ export async function POST(req: NextRequest) {
     }
 
     const generated = generateTimeSlots({
-      startTime: event.startTime || '08:00',
+      startTime: effectiveStartTime,
       breakStart: effectiveBreakStart,
       breakEnd: effectiveBreakEnd,
       durationMinutes: Number(durationMinutes),
@@ -89,6 +97,7 @@ export async function POST(req: NextRequest) {
         preview: true,
         totalSlots: generated.length,
         slots: generated,
+        startTime: effectiveStartTime,
         breakStart: effectiveBreakStart,
         breakEnd: effectiveBreakEnd,
         studentCountInClass: targetClass._count.students,
@@ -115,6 +124,7 @@ export async function POST(req: NextRequest) {
     await prisma.event.update({
       where: { id: eventId },
       data: {
+        startTime: effectiveStartTime,
         breakStart: effectiveBreakStart,
         breakEnd: effectiveBreakEnd,
       },
